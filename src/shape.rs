@@ -30,6 +30,15 @@ impl EdgeMap {
             Dock::Right => Pos2::new(self.edge - p.y, p.x),
         }
     }
+    /// 屏幕坐标回到贴边坐标系（`apply` 的逆）。
+    pub fn unapply(self, p: Pos2) -> Pos2 {
+        match self.dock {
+            Dock::Top => p,
+            Dock::Bottom => Pos2::new(p.x, self.edge - p.y),
+            Dock::Left => Pos2::new(p.y, p.x - self.edge),
+            Dock::Right => Pos2::new(p.y, self.edge - p.x),
+        }
+    }
     fn code(self) -> f32 { match self.dock { Dock::Top => 0.0, Dock::Bottom => 3.0, Dock::Left => 1.0, Dock::Right => 2.0 } }
 }
 
@@ -90,6 +99,18 @@ pub fn outline(rect: Rect, flare: f32, flare_h: f32, radius: f32) -> Vec<Pos2> {
         .map(|&(y, _, r)| Pos2::new(r, y))
         .chain(rows.iter().rev().map(|&(y, l, _)| Pos2::new(l, y)))
         .collect()
+}
+
+/// 悬浮胶囊（上下对称的圆角矩形）的采样行：下半的圆角行镜像到上半，
+/// `sections` 只描述「贴着屏幕边缘」的刘海轮廓，胶囊顶部也是可见边缘。
+pub fn capsule_sections(rect: Rect, radius: f32) -> Vec<(f32, f32, f32)> {
+    let mid = rect.center().y;
+    let r = radius.min(rect.height() * 0.5).min(rect.width() * 0.5).max(0.0);
+    let mut rows = sections(rect, 0.0, 0.5, radius);
+    rows.retain(|row| row.0 > mid && row.0 >= rect.bottom() - r);
+    let top = rows.iter().rev().map(|&(y, l, right)| (2.0 * mid - y, l, right)).collect::<Vec<_>>();
+    rows.splice(0..0, top);
+    rows
 }
 
 // 顶边不参与羽化；端点只取肩部切线，避免整条顶边扭曲法线。
@@ -239,6 +260,32 @@ mod tests {
             prev = next;
         }
         inside
+    }
+
+    #[test]
+    fn capsule_rows_are_symmetric_and_rounded_at_both_ends() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(36.0, 120.0));
+        let rows = capsule_sections(rect, 18.0);
+        let first = *rows.first().unwrap();
+        let last = *rows.last().unwrap();
+        assert!((first.0 + last.0 - 120.0).abs() < 0.01, "上下必须对称：{} / {}", first.0, last.0);
+        assert!(first.2 - first.1 < 30.0, "顶部圆角要收窄");
+        let middle = rows[rows.len() / 2];
+        assert!((middle.2 - middle.1 - 36.0).abs() < 0.01, "中段应是完整厚度");
+        // 行坐标必须自上而下单调，网格才不会翻面。
+        assert!(rows.windows(2).all(|w| w[1].0 >= w[0].0));
+    }
+
+    #[test]
+    fn edge_map_unapply_inverts_apply() {
+        for dock in [Dock::Top, Dock::Bottom, Dock::Left, Dock::Right] {
+            let rect = Rect::from_min_size(Pos2::new(81.0, 100.0), Vec2::new(36.0, 240.0));
+            let (map, _) = EdgeMap::of(rect, dock);
+            for p in [Pos2::new(0.0, 0.0), Pos2::new(12.0, 34.0), Pos2::new(240.0, 36.0)] {
+                let round = map.unapply(map.apply(p));
+                assert!((round.x - p.x).abs() < 0.001 && (round.y - p.y).abs() < 0.001, "{dock:?} {p:?} -> {round:?}");
+            }
+        }
     }
 
     #[test]

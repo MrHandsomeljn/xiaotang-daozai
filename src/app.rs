@@ -1010,6 +1010,8 @@ pub struct App {
     /// 毛玻璃着色量（平滑过渡，避免背景变化时闪烁）；0 表示尚未初始化。
     glass_tint:f32,
     pub(crate) fluid:crate::fluid::Fluid,
+    /// 液态玻璃的光学层动效（光斑、回弹、流光）。
+    pub(crate) liquid:crate::liquid::Liquid,
     pub(crate) fluid_origin:Pos2,
     fluid_art:Option<egui::TextureId>,
     fluid_title:String,
@@ -1265,7 +1267,7 @@ impl App {
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
             mouse_passthrough_enabled: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), liquid:crate::liquid::Liquid::new(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -2585,7 +2587,7 @@ impl App {
         self.screen=env.screen;
         if !self.side() { self.horizontal_width = win.width(); }
         if self.effective_skin().is_glass() {
-            let target=if self.effective_skin()==model::Skin::GlassLight {glass::light_tint(env.backdrop,env.glass_blur)}else{glass::glass_tint(env.backdrop,env.glass_blur)};
+            let target=if self.effective_skin().light_glass() {glass::light_tint(env.backdrop,env.glass_blur)}else{glass::glass_tint(env.backdrop,env.glass_blur)};
             self.glass_tint=if self.glass_tint<=0.0 {target}else{anim::approach(self.glass_tint,target,3.0,dt)};
         }
         let browser_minimal=self.settings.browser_minimal && self.browser_at_top;
@@ -3011,6 +3013,25 @@ impl App {
             if !self.open || self.page!=0 || self.media.title.is_empty(){self.fluid.set_seek(None,0.0);}
             self.fluid.advance(env.t,dt);
         }
+        // 液态玻璃：光斑跟着光标沿边沿走；只有光标在岛上时才有额外刷新。
+        let liquid_active=self.effective_skin().is_liquid();
+        let liquid_pill=self.settings.island_shape==model::IslandShape::Pill;
+        let (liquid_anchor,on_island)=match env.cursor {
+            Some(point) if liquid_active && body.contains(point) => {
+                // 竖着的胶囊（左右停靠）沿长边走光，横向坐标要换成屏幕 y。
+                let along=if liquid_pill {
+                    if self.side() {(point.y-body.top())/body.height().max(1.0)} else {(point.x-body.left())/body.width().max(1.0)}
+                } else {
+                    let (map,frame)=shape::EdgeMap::of(body,self.dock());
+                    let local=map.unapply(point);
+                    (local.x-frame.left())/frame.width().max(1.0)
+                };
+                (Some(along.clamp(0.0,1.0)),true)
+            }
+            _ => (None,false),
+        };
+        let liquid_playing=liquid_active && self.media.playing && self.media.is_music() && (self.open||on_island);
+        self.liquid.advance(dt,p,liquid_anchor,liquid_playing);
         if !self.glassy() { self.paint_body(&painter, body, flare, flare_h, radius, feather); }
         #[cfg(all(windows, feature = "sdk-material"))]
         let material_layer = env.material_active.then(|| {
@@ -3273,7 +3294,7 @@ impl App {
             || self.hud_alpha > 0.003 && self.hud_alpha < 0.997
             || !self.notice_width.settled(1.0);
         let pet_visible=self.pet_a>0.01 && !self.open && !minimal_pill;
-        let ambient=!self.glassy() && self.effective_skin()==model::Skin::Fluid && self.fluid.animating() || self.pomo.running && (self.open && self.page==1 || !self.open && !minimal_pill && self.notice.is_none() && bar::animations_enabled())
+        let ambient=!self.glassy() && self.effective_skin()==model::Skin::Fluid && self.fluid.animating() || self.liquid.animating() || self.pomo.running && (self.open && self.page==1 || !self.open && !minimal_pill && self.notice.is_none() && bar::animations_enabled())
             || self.media.playing && (self.open && self.page==0 || !self.open && !minimal_pill && self.notice.is_none() && self.media.is_music())
             || self.notice.as_ref().is_some_and(|notice|notice.meeting.is_some())
             || self.wireless_animating();
@@ -3728,14 +3749,14 @@ impl App {
     pub(crate) fn skin_palette(&self)->Option<crate::skin_paint::Palette> {
         #[cfg(feature="sdk-js")]
         if let Some(skin)=self.plugins.active_skin() {return Some(skin.palette);}
-        match self.settings.skin {model::Skin::Cream=>Some(crate::skin_paint::CREAM),model::Skin::GlassLight=>Some(crate::skin_paint::GLASS_LIGHT),model::Skin::GlassDark=>Some(crate::skin_paint::GLASS_DARK),model::Skin::Classic|model::Skin::Fluid=>None}
+        match self.settings.skin {model::Skin::Cream=>Some(crate::skin_paint::CREAM),model::Skin::GlassLight|model::Skin::LiquidGlassLight=>Some(crate::skin_paint::GLASS_LIGHT),model::Skin::GlassDark|model::Skin::LiquidGlass=>Some(crate::skin_paint::GLASS_DARK),model::Skin::Classic|model::Skin::Fluid=>None}
     }
 
     /// 设置页预览用的岛体底色：没有真实模糊，毛玻璃按较实的玻璃表现。
     pub(crate) fn preview_fill(&self)->Color32 {
         match self.effective_skin() {
-            model::Skin::GlassDark=>{let (r,g,b)=glass::GROUND_DARK;Color32::from_rgba_unmultiplied(r,g,b,215)}
-            model::Skin::GlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,225)}
+            model::Skin::GlassDark|model::Skin::LiquidGlass=>{let (r,g,b)=glass::GROUND_DARK;Color32::from_rgba_unmultiplied(r,g,b,215)}
+            model::Skin::GlassLight|model::Skin::LiquidGlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,225)}
             _=>self.glass_fill(),
         }
     }
@@ -3749,8 +3770,8 @@ impl App {
         }
         let alpha=(self.glass_tint.clamp(0.0,1.0)*255.0).round() as u8;
         match self.effective_skin() {
-            model::Skin::GlassDark=>{let (r,g,b)=glass::GROUND_DARK;Color32::from_rgba_unmultiplied(r,g,b,alpha)}
-            model::Skin::GlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,alpha)}
+            model::Skin::GlassDark|model::Skin::LiquidGlass=>{let (r,g,b)=glass::GROUND_DARK;Color32::from_rgba_unmultiplied(r,g,b,alpha)}
+            model::Skin::GlassLight|model::Skin::LiquidGlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,alpha)}
             model::Skin::Cream=>{let [r,g,b]=crate::skin_paint::CREAM.paper;Color32::from_rgb(r,g,b)}
             model::Skin::Classic=>Color32::BLACK,
             model::Skin::Fluid=>self.fluid.compose(0.5,0.5,1.0,1.0,0.0),
@@ -3759,7 +3780,7 @@ impl App {
 
     /// 毛玻璃边缘高光：浅色玻璃更亮，像苹果的玻璃边缘。
     fn glass_rim(&self)->Color32 {
-        let strength=if self.effective_skin()==model::Skin::GlassLight {0.55} else {glass::rim_alpha()*0.7};
+        let strength=if self.effective_skin().light_glass() {0.55} else {glass::rim_alpha()*0.7};
         Color32::from_white_alpha((255.0*strength).round() as u8)
     }
 
@@ -3787,6 +3808,10 @@ impl App {
             painter.add(egui::Shape::mesh(mesh));
             return;
         }
+        if skin.is_liquid() {
+            self.paint_liquid_body(painter,rect,flare,flare_h,radius,feather);
+            return;
+        }
         if self.settings.island_shape==model::IslandShape::Pill {
             let radius=radius.min(rect.height().min(rect.width())*0.5);
             painter.rect_filled(rect,radius,self.glass_fill());
@@ -3799,7 +3824,7 @@ impl App {
         if dock!=model::Dock::Top {
             shape::fill_docked(painter,rect,dock,flare,flare_h,radius,self.glass_fill(),feather);
             if !skin.is_glass() {return;}
-            if skin==model::Skin::GlassLight {
+            if skin.light_glass() {
                 let sheen=Color32::from_white_alpha(15);
                 shape::fill_gradient_docked(painter,rect,dock,flare,flare_h,radius,sheen,Color32::TRANSPARENT,(rect.width()*0.6).min(64.0),feather);
             }
@@ -3814,13 +3839,69 @@ impl App {
         shape::fill(painter,rect,flare,flare_h,radius,self.glass_fill(),feather);
         if !skin.is_glass() {return;}
         // 玻璃厚度带来的上亮下暗：顶部白光在前 60% 高度（最多 64 点）内淡出；浅色玻璃更亮。
-        if skin==model::Skin::GlassLight {
+        if skin.light_glass() {
             let sheen=Color32::from_white_alpha(15);
             shape::fill_gradient(painter,rect,flare,flare_h,radius,sheen,Color32::TRANSPARENT,(rect.height()*0.6).min(64.0),feather);
         }
         if rect.height()>=10.0 && rect.width()>=20.0 {
             let edge=Rect::from_min_max(rect.min+Vec2::new(0.5,0.0),rect.max-Vec2::new(0.5,0.5));
             painter.add(egui::Shape::line(shape::outline(edge,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,self.glass_rim())));
+        }
+    }
+
+    /// 液态玻璃：毛玻璃着色底 + 一层光学层（折射柔光、色散、光标光斑、厚度阴影）
+    /// + 外沿细亮线。光学层完全被轮廓裁住，不会溢出到桌面。
+    fn paint_liquid_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32){
+        let light=self.effective_skin().light_glass();
+        let pill=self.settings.island_shape==model::IslandShape::Pill;
+        let dock=self.dock();
+        let fill=self.glass_fill();
+        let (map,frame)=shape::EdgeMap::of(rect,if pill {model::Dock::Top}else{dock});
+        // 1) 与毛玻璃完全一致的着色底，模糊与自适应深浅都复用同一条路径。
+        if pill {
+            painter.rect_filled(rect,radius.min(rect.height().min(rect.width())*0.5),fill);
+        } else if dock.is_side() {
+            shape::fill_docked(painter,rect,dock,flare,flare_h,radius,fill,feather);
+        } else {
+            shape::fill(painter,rect,flare,flare_h,radius,fill,feather);
+        }
+        // 2) 光学层：网格按到轮廓的距离着色，柔光、色散、光斑都贴着边缘。
+        let swap=pill && dock.is_side();
+        let rows=if pill {shape::capsule_sections(frame,radius)} else {shape::sections(frame,flare,flare_h,radius)};
+        let mut mesh=crate::liquid::mesh(rows,&|at,left,right| self.liquid.shade(at,left,right,frame,pill,light,swap));
+        if !pill && dock.is_side() {
+            for vertex in &mut mesh.vertices {vertex.pos=map.apply(vertex.pos);}
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        if rect.height()<10.0 || rect.width()<10.0 {return;}
+        // 3) 浅色玻璃的顶部柔光与毛玻璃保持一致。
+        if light && !pill {
+            let sheen=Color32::from_white_alpha(15);
+            let span=(if dock.is_side() {rect.width()} else {rect.height()}*0.6).min(64.0);
+            if dock.is_side() {
+                shape::fill_gradient_docked(painter,rect,dock,flare,flare_h,radius,sheen,Color32::TRANSPARENT,span,feather);
+            } else {
+                shape::fill_gradient(painter,rect,flare,flare_h,radius,sheen,Color32::TRANSPARENT,span,feather);
+            }
+        }
+        // 4) 外沿：一圈很淡的辉光加一圈清晰的折射亮线；描边略往内收，光不会漏到桌面。
+        let (glow,line)=if light {(Color32::from_white_alpha(22),Color32::from_white_alpha(165))}
+            else {(Color32::from_white_alpha(10),Color32::from_white_alpha(88))};
+        for (grow,width,color) in [(1.5f32,2.4f32,glow),(0.5,1.0,line)] {
+            if pill {
+                let r=(radius-grow).max(0.0).min(rect.height().min(rect.width())*0.5);
+                painter.rect_stroke(rect.shrink(grow*0.5),r,egui::Stroke::new(width,color),egui::StrokeKind::Inside);
+            } else {
+                let edge=match dock {
+                    model::Dock::Left=>Rect::from_min_max(rect.min+Vec2::new(0.0,grow),rect.max-Vec2::new(grow,grow)),
+                    model::Dock::Right=>Rect::from_min_max(rect.min+Vec2::new(grow,grow),rect.max-Vec2::new(0.0,grow)),
+                    model::Dock::Top=>Rect::from_min_max(rect.min+Vec2::new(grow,0.0),rect.max-Vec2::new(grow,grow)),
+                    model::Dock::Bottom=>Rect::from_min_max(rect.min+Vec2::new(grow,grow),rect.max-Vec2::new(grow,0.0)),
+                };
+                let path=if dock.is_side() {shape::outline_docked(edge,dock,flare,flare_h,(radius-grow).max(0.0))}
+                    else {shape::outline(edge,flare,flare_h,(radius-grow).max(0.0))};
+                painter.add(egui::Shape::line(path,egui::Stroke::new(width,color)));
+            }
         }
     }
 

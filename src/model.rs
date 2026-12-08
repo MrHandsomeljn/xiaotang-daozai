@@ -187,7 +187,9 @@ pub(crate) fn replace_file(tmp:&Path,path:&Path)->std::io::Result<()> {
 
 /// 岛体配色皮肤（与形状独立，可任意组合）。
 /// - 经典：纯黑；奶油：暖白底深棕字、橙色强调（参考 Oyen）；
-/// - 毛玻璃·浅 / 毛玻璃·深：系统实时模糊 + 浅色或深色玻璃。
+/// - 毛玻璃·浅 / 毛玻璃·深：系统实时模糊 + 浅色或深色玻璃；
+/// - 液态玻璃·深 / 浅：同样的实时模糊，再叠一层折射边光、镜面光斑与厚度阴影，
+///   展开时会轻轻回弹。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Skin {
     #[default]
@@ -195,19 +197,45 @@ pub enum Skin {
     Cream,
     GlassLight,
     GlassDark,
+    LiquidGlass,
+    LiquidGlassLight,
     Fluid,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 5] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid];
+    pub const ALL: [Skin; 7] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::LiquidGlass, Skin::LiquidGlassLight, Skin::Fluid];
     pub fn key(self) -> &'static str {
-        match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass" }
+        match self {
+            Self::Classic => "classic",
+            Self::Fluid => "fluid",
+            Self::Cream => "cream",
+            Self::GlassLight => "glass_light",
+            Self::GlassDark => "glass",
+            Self::LiquidGlass => "liquid_glass",
+            Self::LiquidGlassLight => "liquid_glass_light",
+        }
     }
     pub fn parse(value: &str) -> Self {
-        match value { "fluid" => Self::Fluid, "cream" => Self::Cream, "glass_light" => Self::GlassLight, "glass" | "glass_dark" => Self::GlassDark, _ => Self::Classic }
+        match value {
+            "fluid" => Self::Fluid,
+            "cream" => Self::Cream,
+            "glass_light" => Self::GlassLight,
+            "glass" | "glass_dark" => Self::GlassDark,
+            "liquid_glass" | "liquid_glass_dark" => Self::LiquidGlass,
+            "liquid_glass_light" => Self::LiquidGlassLight,
+            _ => Self::Classic,
+        }
     }
     pub fn label(self) -> &'static str {
-        match self { Self::Classic => crate::tr!("经典", "Classic"), Self::Fluid => crate::tr!("悬浮云", "Floating Cloud"), Self::Cream => crate::tr!("奶油", "Cream"), Self::GlassLight => crate::tr!("毛玻璃·浅", "Frosted Light"), Self::GlassDark => crate::tr!("毛玻璃·深", "Frosted Dark") }
+        match self {
+            Self::Classic => crate::tr!("经典", "Classic"),
+            Self::Fluid => crate::tr!("悬浮云", "Floating Cloud"),
+            Self::Cream => crate::tr!("奶油", "Cream"),
+            Self::GlassLight => crate::tr!("毛玻璃·浅", "Frosted Light"),
+            Self::GlassDark => crate::tr!("毛玻璃·深", "Frosted Dark"),
+            Self::LiquidGlass => crate::tr!("液态玻璃·深", "Liquid Dark"),
+            Self::LiquidGlassLight => crate::tr!("液态玻璃·浅", "Liquid Light"),
+        }
     }
     pub fn description(self) -> &'static str {
         match self {
@@ -216,9 +244,16 @@ impl Skin {
             Self::Cream => crate::tr!("暖白底色配深棕文字和橙色强调，柔和明亮。", "Warm white with dark brown text and orange accents."),
             Self::GlassLight => crate::tr!("浅色磨砂玻璃，透出身后桌面的颜色，文字为深色；按背景明暗自动调整，保证清晰。", "Light frosted glass with dark text that adapts to the background."),
             Self::GlassDark => crate::tr!("深色磨砂玻璃，透出身后桌面的颜色，文字为白色；按背景明暗自动调整，保证清晰。", "Dark frosted glass with light text that adapts to the background."),
+            Self::LiquidGlass => crate::tr!("深色液态玻璃：外沿一圈折射亮边、随光标的镜面光斑和贴底厚度阴影，展开收起时轻轻回弹；文字为白色，按背景明暗自动调整。", "Dark liquid glass: a refracting rim, a cursor-tracked specular highlight and a thickness shadow under the edge, with a soft bounce while expanding. Light text that adapts to the background."),
+            Self::LiquidGlassLight => crate::tr!("浅色液态玻璃：白色玻璃配深色文字，边缘带清透高光与色散，展开收起时轻轻回弹；按背景明暗自动调整。", "Light liquid glass: white glass with dark text, clear highlights and dispersion along the edge, with a soft bounce while expanding. Adapts to the background."),
         }
     }
-    pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark) }
+    /// 走系统实时模糊与对比度着色的玻璃系皮肤。
+    pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::LiquidGlass | Self::LiquidGlassLight) }
+    /// 液态玻璃：除毛玻璃底色外再画一层光学层。
+    pub fn is_liquid(self) -> bool { matches!(self, Self::LiquidGlass | Self::LiquidGlassLight) }
+    /// 浅色玻璃（浅色文字换成深色墨）。
+    pub fn light_glass(self) -> bool { matches!(self, Self::GlassLight | Self::LiquidGlassLight) }
 }
 
 /// 岛体形状：贴着屏幕顶边的刘海，或悬浮在顶边下方的胶囊。
@@ -1334,6 +1369,13 @@ mod tests {
         for skin in Skin::ALL { assert_eq!(Skin::parse(skin.key()), skin); }
         assert_eq!(Skin::parse("unknown"), Skin::Classic);
         assert_eq!(Skin::parse("glass"), Skin::GlassDark, "旧版本保存的毛玻璃即深色毛玻璃");
+        // 液态玻璃是玻璃系的一种：都吃系统模糊，浅色款才换成深色墨。
+        assert!(Skin::LiquidGlass.is_glass() && Skin::LiquidGlassLight.is_glass());
+        assert!(Skin::LiquidGlass.is_liquid() && Skin::LiquidGlassLight.is_liquid());
+        assert!(!Skin::GlassDark.is_liquid() && !Skin::Classic.is_liquid());
+        assert!(Skin::GlassLight.light_glass() && Skin::LiquidGlassLight.light_glass());
+        assert!(!Skin::GlassDark.light_glass() && !Skin::LiquidGlass.light_glass());
+        assert_eq!(Skin::ALL.len(), 7, "设置页的分段选择器按 ALL 生成，数量变了要同步预览图");
         for shape in IslandShape::ALL { assert_eq!(IslandShape::parse(shape.key()), shape); }
         assert_eq!(Settings::default().island_shape, IslandShape::Notch);
         let mut s = Settings::default();
