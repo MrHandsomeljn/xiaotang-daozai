@@ -111,6 +111,10 @@ pub fn config_dir() -> PathBuf {
     env_dir("APPDATA").join("Daozai")
 }
 
+/// 设置文件的结构版本：键名或页面数组长度这类结构变化时递增。
+/// 只用于「读到更高版本的设置就不再覆盖它」，不做字段迁移。
+pub(crate) const SETTINGS_SCHEMA: u32 = 2;
+
 fn read_kv(path: &Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Ok(text) = fs::read_to_string(path) {
@@ -375,6 +379,10 @@ pub struct Settings {
     pub page_order: [usize; 11],
     // 以插件 ID 保存位置。数字表示该插件前面的内置页面数量。
     pub(crate) plugin_page_order: Vec<(String, usize)>,
+    /// 加载时读不懂的键：保存时原样写回，别让本版本把更高版本的字段抹掉。
+    pub(crate) extra: Vec<(String, String)>,
+    /// 读到的设置来自更高的结构版本：只读运行，写入改到 `settings.txt.new`。
+    pub(crate) from_newer_schema: bool,
     pub show_page_shortcuts: bool,
     pub hide_page_arrows: bool,
     pub show_clock: bool,
@@ -474,7 +482,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), language: Language::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,false,true], hidden_settings_pages: [false; 11], page_order: [0,1,2,3,4,5,6,7,8,9,10], plugin_page_order: Vec::new(), show_page_shortcuts: true, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, input_language_hud: true, bluetooth_notifications: true, show_bluetooth:true, bluetooth_pinned:Vec::new(), bluetooth_resident_style:0, bluetooth_resident_custom:false, bluetooth_battery_notifications:true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, notification_preview:false, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), language: Language::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,false,true], hidden_settings_pages: [false; 11], page_order: [0,1,2,3,4,5,6,7,8,9,10], plugin_page_order: Vec::new(), extra: Vec::new(), from_newer_schema: false, show_page_shortcuts: true, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, input_language_hud: true, bluetooth_notifications: true, show_bluetooth:true, bluetooth_pinned:Vec::new(), bluetooth_resident_style:0, bluetooth_resident_custom:false, bluetooth_battery_notifications:true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, notification_preview:false, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -524,9 +532,24 @@ impl Settings {
     pub fn load() -> Self {
         let mut s = Self::default();
         let mut resident_custom_seen=false;
+        let path = config_dir().join("settings.txt");
+        let pairs = read_kv(&path);
+        // 先把上一份设置留档：本次启动之后写坏了还能直接回滚。
+        if path.exists() {
+            let _ = fs::copy(&path, path.with_file_name("settings.txt.bak"));
+        }
+        let schema = pairs.iter()
+            .find(|(key, _)| key == "schema")
+            .and_then(|(_, value)| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        s.from_newer_schema = schema > SETTINGS_SCHEMA;
+        // 只有同代或更新代的文件才保留未知键；更早的旧文件里有已经被替换的别名键
+        // （如 short_minutes / long_minutes），按老行为在保存时清掉。
+        let keep_unknown = schema >= SETTINGS_SCHEMA;
         let mut performance_temperature = None;
-        for (k, v) in read_kv(&config_dir().join("settings.txt")) {
+        for (k, v) in pairs {
             match k.as_str() {
+                "schema" => {}
                 "language" => s.language = Language::parse(&v),
                 "auto_update" => s.auto_update = v == "1",
                 "settings_theme" => s.settings_theme=crate::settings_theme::SettingsTheme::parse(&v),
@@ -660,6 +683,7 @@ impl Settings {
                 "weather_saved" => s.weather_saved=serde_json::from_str::<Vec<crate::weather::Position>>(&v).unwrap_or_default().into_iter().filter(|p|p.valid()).collect(),
                 "render_compat" => s.render_compat = v == "1",
                 "render_compat_reason" => s.render_compat_reason = v.chars().filter(|c| !c.is_control()).take(200).collect(),
+                _ if keep_unknown => s.extra.push((k, v)),
                 _ => {}
             }
         }
@@ -678,9 +702,8 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        let _ = write_kv(
-            &config_dir().join("settings.txt"),
-            &[
+        let mut pairs: Vec<(String, String)> = vec![("schema".into(), SETTINGS_SCHEMA.to_string())];
+        pairs.extend([
                 ("language".into(),self.language.key().into()),
                 ("auto_update".into(),(self.auto_update as u8).to_string()),
                 ("display_id".into(),self.display_id.clone()),
@@ -778,8 +801,15 @@ impl Settings {
                 ("weather_saved".into(), serde_json::to_string(&self.weather_saved).unwrap()),
                 ("render_compat".into(), (self.render_compat as u8).to_string()),
                 ("render_compat_reason".into(), self.render_compat_reason.clone()),
-            ],
-        );
+        ]);
+        // 读不懂的键原样写回：更旧的版本不会把新版本的字段抹掉。
+        for (key, value) in &self.extra {
+            if !pairs.iter().any(|(known, _)| known == key) {pairs.push((key.clone(), value.clone()));}
+        }
+        // 读到更高结构版本时不再覆盖原文件，另存一份交给新版本或用户处理。
+        let dir = config_dir();
+        let path = if self.from_newer_schema {dir.join("settings.txt.new")} else {dir.join("settings.txt")};
+        let _ = write_kv(&path, &pairs);
     }
 }
 
@@ -1180,6 +1210,65 @@ mod tests {
         assert!(recovered.items[1].reminded && recovered.items[1].done_on.is_some());
     }
 
+    /// 在独立的数据目录里跑一段设置读写，结束后恢复环境变量并清掉目录。
+    fn with_settings_dir<T>(name: &str, run: impl FnOnce(&std::path::Path) -> T) -> T {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("daozai-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let previous = std::env::var_os("DAOZAI_DATA_DIR");
+        std::env::set_var("DAOZAI_DATA_DIR", &dir);
+        let result = run(&dir);
+        if let Some(previous) = previous {std::env::set_var("DAOZAI_DATA_DIR", previous);}
+        else {std::env::remove_var("DAOZAI_DATA_DIR");}
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[test]
+    fn settings_save_keeps_unknown_keys_and_writes_the_schema() {
+        with_settings_dir("settings-extra", |dir| {
+            let path = dir.join("settings.txt");
+            fs::write(&path, "schema=2\nskin=cream\nfuture_option=1\n").unwrap();
+            let mut settings = Settings::load();
+            settings.skin = Skin::GlassDark;
+            settings.save();
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.contains("schema=2"), "保存时要写结构版本：{text}");
+            assert!(text.contains("skin=glass"), "本次启动的改动要落盘：{text}");
+            assert!(text.contains("future_option=1"), "读不懂的键要原样写回：{text}");
+        });
+    }
+
+    #[test]
+    fn newer_schema_settings_are_never_overwritten() {
+        with_settings_dir("settings-newer", |dir| {
+            let path = dir.join("settings.txt");
+            let original = "schema=99\nskin=cream\nfuture_option=1\n";
+            fs::write(&path, original).unwrap();
+            let mut settings = Settings::load();
+            assert!(settings.from_newer_schema, "更高的结构版本应被识别出来");
+            assert_eq!(settings.skin, Skin::Cream, "读得懂的字段仍要生效");
+            settings.skin = Skin::Classic;
+            settings.save();
+            assert_eq!(fs::read_to_string(&path).unwrap(), original, "更高版本写的设置不能被覆盖");
+            let side = fs::read_to_string(dir.join("settings.txt.new")).unwrap();
+            assert!(side.contains("schema=2") && side.contains("skin=classic"), "改动应另存到 settings.txt.new：{side}");
+        });
+    }
+
+    #[test]
+    fn settings_are_backed_up_before_the_first_write() {
+        with_settings_dir("settings-backup", |dir| {
+            let path = dir.join("settings.txt");
+            fs::write(&path, "skin=cream\n").unwrap();
+            let settings = Settings::load();
+            settings.save();
+            let backup = fs::read_to_string(dir.join("settings.txt.bak")).unwrap();
+            assert_eq!(backup, "skin=cream\n", "启动时应先把上一份设置留档");
+        });
+    }
+
     #[test]
     fn auto_update_requires_opt_in_and_remembers_the_choice() {
         let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
@@ -1202,7 +1291,7 @@ mod tests {
             None => std::env::remove_var("DAOZAI_DATA_DIR"),
         }
         fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         assert_eq!((legacy, enabled, disabled), (false, true, false));
     }
 
@@ -1231,7 +1320,7 @@ mod tests {
             None => std::env::remove_var("DAOZAI_DATA_DIR"),
         }
         fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
 
         assert!(!Settings::default().performance_temperature);
         assert!(!disabled_by_default.performance_temperature);
@@ -1283,7 +1372,7 @@ mod tests {
             std::env::remove_var("DAOZAI_DATA_DIR");
         }
         fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
 
         assert!(!legacy_off.wechat_tray_open);
         assert_eq!(legacy_off.wechat_wake_method, WechatWakeMethod::Tray);
@@ -1316,7 +1405,7 @@ mod tests {
             None => std::env::remove_var("DAOZAI_DATA_DIR"),
         }
         fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
 
         assert!(!Settings::default().exclude_from_capture);
         assert!(legacy_disabled);
@@ -1355,7 +1444,7 @@ mod tests {
         let leftovers=fs::read_dir(&dir).unwrap().flatten().filter(|e|e.path()!=path && e.path()!=neighbor && e.path()!=blocked).count();
         let failed_tmp=blocked.with_extension("tmp").exists();
         for entry in fs::read_dir(&dir).unwrap().flatten(){if entry.file_type().unwrap().is_file(){fs::remove_file(entry.path()).unwrap();}}
-        fs::remove_dir(blocked).unwrap();fs::remove_dir(dir).unwrap();
+        fs::remove_dir(blocked).unwrap();fs::remove_dir_all(dir).unwrap();
         assert!(saved.is_ok() && untouched,"保存不能覆盖或移走同名 .tmp 文件");
         assert!(!failed_tmp && leftovers==0,"失败的保存应清除本次临时文件");
     }
@@ -1370,7 +1459,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(),b"focus_minutes=26\n");
         assert!(!path.with_extension("tmp").exists(),"保存后不应遗留临时配置");
         fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1380,7 +1469,7 @@ mod tests {
         let workers:Vec<_>=(0..4u8).map(|byte|{let path=path.clone();let gate=gate.clone();std::thread::spawn(move||{gate.wait();atomic_write(&path,&vec![byte;128*1024])})}).collect();
         for worker in workers{worker.join().unwrap().unwrap();}
         let content=fs::read(&path).unwrap();assert_eq!(content.len(),128*1024);assert!(content.iter().all(|b|*b==content[0]));
-        assert_eq!(fs::read_dir(&dir).unwrap().count(),1);fs::remove_file(path).unwrap();fs::remove_dir(dir).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(),1);fs::remove_file(path).unwrap();fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
